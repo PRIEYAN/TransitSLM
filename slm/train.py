@@ -55,17 +55,20 @@ def get_lr(step: int, config: TrainConfig) -> float:
 
 
 @torch.no_grad()
-def evaluate(model, loader, device, pad_id=0):
+def evaluate(model, loader, device, pad_id=0, max_batches=50):
     """
     Average validation loss per token.
 
     Unsmoothed, so the number is a true likelihood and stays comparable with
-    the perplexity reported by the benchmark.
+    the perplexity reported by the benchmark. Capped at max_batches so a
+    large validation split does not stall training every eval interval.
     """
     model.eval()
     total_loss, total_tokens = 0.0, 0
 
-    for src, tgt_in, tgt_out in loader:
+    for i, (src, tgt_in, tgt_out) in enumerate(loader):
+        if i >= max_batches:
+            break
         src, tgt_in, tgt_out = (
             src.to(device), tgt_in.to(device), tgt_out.to(device)
         )
@@ -122,6 +125,12 @@ def train():
         betas=(0.9, 0.98),
     )
 
+    # Mixed precision on CUDA: roughly halves activation memory and uses the
+    # tensor cores, which is what makes this model size trainable on a small
+    # card. The GradScaler keeps fp16 gradients from underflowing to zero.
+    use_amp = device.type == "cuda"
+    scaler = torch.amp.GradScaler("cuda") if use_amp else None
+
     os.makedirs(tc.output_dir, exist_ok=True)
     with open(os.path.join(tc.output_dir, "config.json"), "w") as f:
         json.dump({"model": vars(mc), "train": vars(tc)}, f, indent=2)
@@ -149,14 +158,26 @@ def train():
             for group in optimizer.param_groups:
                 group["lr"] = lr
 
-            logits = model(src, tgt_in)
-            loss = compute_loss(
-                logits, tgt_out, mc.pad_id, tc.label_smoothing
-            )
+            if use_amp:
+                with torch.amp.autocast("cuda", dtype=torch.float16):
+                    logits = model(src, tgt_in)
+                    loss = compute_loss(
+                        logits, tgt_out, mc.pad_id, tc.label_smoothing
+                    )
+                scaler.scale(loss).backward()
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), tc.grad_clip)
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                logits = model(src, tgt_in)
+                loss = compute_loss(
+                    logits, tgt_out, mc.pad_id, tc.label_smoothing
+                )
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), tc.grad_clip)
+                optimizer.step()
 
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), tc.grad_clip)
-            optimizer.step()
             optimizer.zero_grad(set_to_none=True)
 
             losses.append(loss.item())
@@ -191,6 +212,17 @@ def train():
                     )
                     print(f"  -> best model saved (val={val_loss:.4f}, "
                           f"ppl={math.exp(val_loss):.2f})")
+
+            # Rolling checkpoint so a long run survives an interruption
+            if step > 0 and step % tc.save_interval == 0:
+                torch.save(
+                    {
+                        "step": step,
+                        "model_state_dict": model.state_dict(),
+                        "config": vars(mc),
+                    },
+                    os.path.join(tc.output_dir, "last_model.pt"),
+                )
 
             step += 1
 

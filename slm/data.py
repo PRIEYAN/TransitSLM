@@ -6,7 +6,7 @@ import random
 from collections import defaultdict
 
 
-CORPUS_PATH = os.path.join("data", "translation.csv")
+CORPUS_PATH = os.path.join("data", "translate.csv")
 
 
 def load_pairs(path=CORPUS_PATH):
