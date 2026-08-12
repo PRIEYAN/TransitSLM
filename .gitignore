@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Model artifacts
+checkpoints/
+*.pt
+*.onnx
+
+# Generated data (rebuild with: python main.py prepare)
+data/train.csv
+data/val.csv
+data/test.csv
+data/tokenizer/
+
+# Benchmark reports
+benchmarks/
+
+# Jupyter
+.ipynb_checkpoints/
