@@ -41,3 +41,21 @@ def train_tokenizer(texts, save_path=TOKENIZER_PATH, vocab_size=4000):
     tokenizer.save(save_path)
 
     return tokenizer
+
+
+def load_tokenizer(path=TOKENIZER_PATH):
+    """Load a trained tokenizer from disk."""
+    if not os.path.exists(path):
+        raise FileNotFoundError(
+            f"Tokenizer not found: {path}\n"
+            "Run 'python main.py prepare' first."
+        )
+    return Tokenizer.from_file(path)
+
+
+def special_ids(tokenizer):
+    """Return the {name: id} mapping for the special tokens."""
+    return {
+        token.strip("<>"): tokenizer.token_to_id(token)
+        for token in SPECIAL_TOKENS
+    }
