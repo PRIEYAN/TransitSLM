@@ -61,3 +61,16 @@ class MultiHeadAttention(nn.Module):
 
         out = (attn @ v).transpose(1, 2).contiguous().view(B, T_q, C)
         return self.out(out)
+
+
+class FeedForward(nn.Module):
+    """Position-wise feed-forward network: up-project -> ReLU -> down."""
+
+    def __init__(self, config: ModelConfig):
+        super().__init__()
+        self.up = nn.Linear(config.d_model, config.ffn_hidden)
+        self.down = nn.Linear(config.ffn_hidden, config.d_model)
+        self.dropout = nn.Dropout(config.dropout)
+
+    def forward(self, x):
+        return self.dropout(self.down(F.relu(self.up(x))))
