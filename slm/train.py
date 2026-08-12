@@ -52,3 +52,32 @@ def get_lr(step: int, config: TrainConfig) -> float:
     )
     coeff = 0.5 * (1.0 + math.cos(math.pi * progress))
     return config.min_lr + (config.learning_rate - config.min_lr) * coeff
+
+
+@torch.no_grad()
+def evaluate(model, loader, device, pad_id=0):
+    """
+    Average validation loss per token.
+
+    Unsmoothed, so the number is a true likelihood and stays comparable with
+    the perplexity reported by the benchmark.
+    """
+    model.eval()
+    total_loss, total_tokens = 0.0, 0
+
+    for src, tgt_in, tgt_out in loader:
+        src, tgt_in, tgt_out = (
+            src.to(device), tgt_in.to(device), tgt_out.to(device)
+        )
+        logits = model(src, tgt_in)
+
+        total_loss += F.cross_entropy(
+            logits.reshape(-1, logits.size(-1)),
+            tgt_out.reshape(-1),
+            ignore_index=pad_id,
+            reduction="sum",
+        ).item()
+        total_tokens += int((tgt_out != pad_id).sum().item())
+
+    model.train()
+    return total_loss / max(1, total_tokens)
