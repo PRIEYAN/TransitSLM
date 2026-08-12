@@ -124,3 +124,37 @@ def causal_mask(size, device=None):
 def decoder_mask(tgt, pad_id=0):
     """Combine padding and causal masking for decoder self-attention."""
     return padding_mask(tgt, pad_id) & causal_mask(tgt.size(1), tgt.device)
+
+
+class EncoderLayer(nn.Module):
+    """Self-attention + feed-forward, pre-norm residual connections."""
+
+    def __init__(self, config: ModelConfig):
+        super().__init__()
+        self.norm1 = nn.LayerNorm(config.d_model)
+        self.attn = MultiHeadAttention(config)
+        self.norm2 = nn.LayerNorm(config.d_model)
+        self.ffn = FeedForward(config)
+        self.dropout = nn.Dropout(config.dropout)
+
+    def forward(self, x, mask=None):
+        h = self.norm1(x)
+        x = x + self.dropout(self.attn(h, h, mask))
+        x = x + self.ffn(self.norm2(x))
+        return x
+
+
+class Encoder(nn.Module):
+    """Stack of encoder layers producing the source representation."""
+
+    def __init__(self, config: ModelConfig):
+        super().__init__()
+        self.layers = nn.ModuleList(
+            [EncoderLayer(config) for _ in range(config.n_encoder_layers)]
+        )
+        self.norm = nn.LayerNorm(config.d_model)
+
+    def forward(self, x, mask=None):
+        for layer in self.layers:
+            x = layer(x, mask)
+        return self.norm(x)
