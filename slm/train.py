@@ -1,0 +1,42 @@
+"""Training loop for the English to Hindi translation model."""
+
+import json
+import math
+import os
+import time
+
+import torch
+import torch.nn.functional as F
+
+from .config import ModelConfig, TrainConfig
+from .dataset import get_dataloader
+from .model import Seq2SeqTransformer
+from .tokenizer import TOKENIZER_PATH
+
+
+def get_device(config: TrainConfig):
+    """Auto-detect the best available device."""
+    if config.device == "auto":
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+    return torch.device(config.device)
+
+
+def compute_loss(logits, targets, pad_id=0, label_smoothing=0.1):
+    """
+    Cross-entropy over the target tokens, ignoring padding.
+
+    Label smoothing spreads a little probability mass over the whole
+    vocabulary instead of demanding all of it on one token. On a corpus this
+    small that is a meaningful regulariser -- a sentence usually has several
+    valid translations, so being certain about one exact wording is wrong.
+    """
+    return F.cross_entropy(
+        logits.reshape(-1, logits.size(-1)),
+        targets.reshape(-1),
+        ignore_index=pad_id,
+        label_smoothing=label_smoothing,
+    )
