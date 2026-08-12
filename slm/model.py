@@ -158,3 +158,52 @@ class Encoder(nn.Module):
         for layer in self.layers:
             x = layer(x, mask)
         return self.norm(x)
+
+
+class DecoderLayer(nn.Module):
+    """
+    Causal self-attention -> cross-attention -> feed-forward.
+
+    The cross-attention block is what makes this a translation model: its
+    queries come from the Hindi side, its keys and values from the encoded
+    English sentence, so every generated token can look at the whole source.
+    """
+
+    def __init__(self, config: ModelConfig):
+        super().__init__()
+        self.norm1 = nn.LayerNorm(config.d_model)
+        self.self_attn = MultiHeadAttention(config)
+
+        self.norm2 = nn.LayerNorm(config.d_model)
+        self.cross_attn = MultiHeadAttention(config)
+
+        self.norm3 = nn.LayerNorm(config.d_model)
+        self.ffn = FeedForward(config)
+
+        self.dropout = nn.Dropout(config.dropout)
+
+    def forward(self, x, memory, tgt_mask=None, src_mask=None):
+        h = self.norm1(x)
+        x = x + self.dropout(self.self_attn(h, h, tgt_mask))
+
+        h = self.norm2(x)
+        x = x + self.dropout(self.cross_attn(h, memory, src_mask))
+
+        x = x + self.ffn(self.norm3(x))
+        return x
+
+
+class Decoder(nn.Module):
+    """Stack of decoder layers conditioned on the encoder output."""
+
+    def __init__(self, config: ModelConfig):
+        super().__init__()
+        self.layers = nn.ModuleList(
+            [DecoderLayer(config) for _ in range(config.n_decoder_layers)]
+        )
+        self.norm = nn.LayerNorm(config.d_model)
+
+    def forward(self, x, memory, tgt_mask=None, src_mask=None):
+        for layer in self.layers:
+            x = layer(x, memory, tgt_mask, src_mask)
+        return self.norm(x)
