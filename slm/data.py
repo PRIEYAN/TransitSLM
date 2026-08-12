@@ -46,3 +46,43 @@ def group_by_source(pairs):
     for src, tgt in pairs:
         grouped[src].append(tgt)
     return dict(grouped)
+
+
+def split_pairs(pairs, val_frac=0.05, test_frac=0.05, seed=42):
+    """
+    Split into train/val/test, grouping by source sentence.
+
+    Splitting on unique English sentences (rather than on rows) keeps every
+    translation of a sentence inside a single split, so a sentence can never
+    be memorised in training and then scored again at test time.
+    """
+    grouped = group_by_source(pairs)
+    sources = sorted(grouped)
+
+    rng = random.Random(seed)
+    rng.shuffle(sources)
+
+    n = len(sources)
+    n_val = int(n * val_frac)
+    n_test = int(n * test_frac)
+
+    splits = {
+        "val": sources[:n_val],
+        "test": sources[n_val:n_val + n_test],
+        "train": sources[n_val + n_test:],
+    }
+
+    return {
+        name: [(src, tgt) for src in keys for tgt in grouped[src]]
+        for name, keys in splits.items()
+    }
+
+
+def write_pairs(pairs, path):
+    """Write (english, hindi) pairs to a CSV file."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["English", "Hindi"])
+        writer.writerows(pairs)
