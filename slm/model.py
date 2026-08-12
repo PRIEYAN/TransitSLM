@@ -1,0 +1,63 @@
+"""
+Encoder-decoder transformer for English to Hindi translation.
+
+The encoder reads the whole English sentence at once; the decoder generates
+Hindi one token at a time, attending both to what it has produced so far
+(causal self-attention) and to the encoder output (cross-attention).
+
+Vanilla "Attention Is All You Need" layout with pre-norm residuals, which
+trains more stably on a corpus this small.
+"""
+
+import math
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from .config import ModelConfig
+
+
+class MultiHeadAttention(nn.Module):
+    """
+    Multi-head scaled dot-product attention.
+
+    Used in all three places: encoder self-attention, decoder causal
+    self-attention, and decoder cross-attention. Queries come from one
+    sequence and keys/values from another -- when they are the same tensor
+    it is self-attention, when the keys/values are the encoder output it is
+    cross-attention.
+    """
+
+    def __init__(self, config: ModelConfig):
+        super().__init__()
+        self.n_heads = config.n_heads
+        self.head_dim = config.d_model // config.n_heads
+
+        self.q_proj = nn.Linear(config.d_model, config.d_model)
+        self.k_proj = nn.Linear(config.d_model, config.d_model)
+        self.v_proj = nn.Linear(config.d_model, config.d_model)
+        self.out = nn.Linear(config.d_model, config.d_model)
+        self.dropout = nn.Dropout(config.dropout)
+
+    def _split_heads(self, x):
+        """[B, T, C] -> [B, n_heads, T, head_dim]"""
+        B, T, _ = x.shape
+        return x.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+
+    def forward(self, query, key_value, mask=None):
+        B, T_q, C = query.shape
+
+        q = self._split_heads(self.q_proj(query))
+        k = self._split_heads(self.k_proj(key_value))
+        v = self._split_heads(self.v_proj(key_value))
+
+        scores = (q @ k.transpose(-2, -1)) / math.sqrt(self.head_dim)
+
+        if mask is not None:
+            scores = scores.masked_fill(mask == 0, float("-inf"))
+
+        attn = self.dropout(F.softmax(scores, dim=-1))
+
+        out = (attn @ v).transpose(1, 2).contiguous().view(B, T_q, C)
+        return self.out(out)
