@@ -98,3 +98,79 @@ def corpus_bleu(hypotheses, references, max_n=4):
         "hyp_len": hyp_len,
         "ref_len": ref_len,
     }
+
+
+def _char_ngrams(text, n):
+    """Character n-grams, with whitespace collapsed out."""
+    chars = "".join(text.split())
+    return Counter(chars[i:i + n] for i in range(len(chars) - n + 1))
+
+
+def chrf(hypotheses, references, max_n=6, beta=2.0):
+    """
+    Corpus-level chrF: an F-score over character n-grams.
+
+    Word-level BLEU is harsh on Hindi, where inflections attach to the stem
+    and a single wrong suffix destroys a whole word match. Character n-grams
+    give partial credit for getting most of a word right, so chrF tracks
+    translation quality better on morphologically rich languages.
+
+    beta weights recall this many times more than precision.
+    """
+    total_precision, total_recall = 0.0, 0.0
+
+    for hyp, refs in zip(hypotheses, references):
+        # Score against the best-matching reference
+        best = 0.0
+        best_pair = (0.0, 0.0)
+
+        for ref in refs:
+            precisions, recalls = [], []
+
+            for n in range(1, max_n + 1):
+                hyp_grams = _char_ngrams(hyp, n)
+                ref_grams = _char_ngrams(ref, n)
+
+                overlap = sum(
+                    min(count, ref_grams[gram])
+                    for gram, count in hyp_grams.items()
+                )
+                hyp_total = sum(hyp_grams.values())
+                ref_total = sum(ref_grams.values())
+
+                precisions.append(overlap / hyp_total if hyp_total else 0.0)
+                recalls.append(overlap / ref_total if ref_total else 0.0)
+
+            precision = sum(precisions) / max_n
+            recall = sum(recalls) / max_n
+
+            beta_sq = beta ** 2
+            denominator = beta_sq * precision + recall
+            score = (
+                (1 + beta_sq) * precision * recall / denominator
+                if denominator > 0 else 0.0
+            )
+
+            if score >= best:
+                best = score
+                best_pair = (precision, recall)
+
+        total_precision += best_pair[0]
+        total_recall += best_pair[1]
+
+    n_sentences = max(1, len(hypotheses))
+    precision = total_precision / n_sentences
+    recall = total_recall / n_sentences
+
+    beta_sq = beta ** 2
+    denominator = beta_sq * precision + recall
+    score = (
+        (1 + beta_sq) * precision * recall / denominator
+        if denominator > 0 else 0.0
+    )
+
+    return {
+        "chrf": 100 * score,
+        "precision": 100 * precision,
+        "recall": 100 * recall,
+    }
