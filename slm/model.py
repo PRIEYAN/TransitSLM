@@ -287,3 +287,46 @@ class Seq2SeqTransformer(nn.Module):
             f"{c.n_encoder_layers}+{c.n_decoder_layers}L / {c.d_model}D / "
             f"{c.n_heads}H / {c.ffn_hidden}FFN / {c.vocab_size} vocab"
         )
+
+    @torch.no_grad()
+    def greedy_decode(self, src, max_new_tokens=64):
+        """
+        Translate a batch by always taking the most likely next token.
+
+        Sequences that have emitted <eos> are padded from then on, and the
+        loop stops early once every sentence in the batch has finished.
+
+        Returns:
+            ids: [B, T] starting with <bos>
+        """
+        self.eval()
+        cfg = self.config
+        device = src.device
+
+        memory, src_mask = self.encode(src)
+
+        ys = torch.full(
+            (src.size(0), 1), cfg.bos_id, dtype=torch.long, device=device
+        )
+        finished = torch.zeros(src.size(0), dtype=torch.bool, device=device)
+
+        steps = min(max_new_tokens, cfg.max_seq_len - 1)
+
+        for _ in range(steps):
+            logits = self.decode(ys, memory, src_mask)[:, -1, :]
+            next_id = logits.argmax(dim=-1, keepdim=True)
+
+            # Once finished, keep emitting <pad> instead of new tokens
+            next_id = torch.where(
+                finished.unsqueeze(1),
+                torch.full_like(next_id, cfg.pad_id),
+                next_id,
+            )
+
+            ys = torch.cat([ys, next_id], dim=1)
+            finished |= next_id.squeeze(1) == cfg.eos_id
+
+            if bool(finished.all()):
+                break
+
+        return ys
