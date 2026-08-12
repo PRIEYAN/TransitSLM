@@ -74,3 +74,32 @@ class FeedForward(nn.Module):
 
     def forward(self, x):
         return self.dropout(self.down(F.relu(self.up(x))))
+
+
+class PositionalEncoding(nn.Module):
+    """
+    Fixed sinusoidal position signal added to the token embeddings.
+
+    Sinusoids rather than learned positions: with ~1.8k training sentences
+    there is not enough data to learn a position table, and the fixed
+    encoding extrapolates to sentences longer than any seen in training.
+    """
+
+    def __init__(self, config: ModelConfig):
+        super().__init__()
+
+        pe = torch.zeros(config.max_seq_len, config.d_model)
+        position = torch.arange(config.max_seq_len).unsqueeze(1).float()
+        div = torch.exp(
+            torch.arange(0, config.d_model, 2).float()
+            * (-math.log(10000.0) / config.d_model)
+        )
+
+        pe[:, 0::2] = torch.sin(position * div)
+        pe[:, 1::2] = torch.cos(position * div)
+
+        # Buffer, not a parameter: saved with the model but never trained
+        self.register_buffer("pe", pe.unsqueeze(0))
+
+    def forward(self, x):
+        return x + self.pe[:, : x.size(1)]
