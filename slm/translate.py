@@ -113,3 +113,60 @@ class Translator:
 
         out = self.model.greedy_decode(src, max_new_tokens)
         return [self.decode_output(row) for row in out]
+
+
+def main():
+    """CLI for translating English into Hindi."""
+    import argparse
+
+    p = argparse.ArgumentParser(description="Translate English to Hindi")
+    p.add_argument("--checkpoint", default=DEFAULT_CHECKPOINT)
+    p.add_argument("--tokenizer", default=TOKENIZER_PATH)
+    p.add_argument("--device", default="cpu", help="cpu/cuda/mps")
+    p.add_argument(
+        "--sentence", "-s",
+        help="Translate a single sentence and exit",
+    )
+    p.add_argument(
+        "--beam", type=int, default=4,
+        help="Beam size (1 = greedy decoding)",
+    )
+    p.add_argument("--max-tokens", type=int, default=64)
+    args = p.parse_args()
+
+    if not os.path.exists(args.checkpoint):
+        print(f"Model not found: {args.checkpoint}")
+        print("Train one first:\n")
+        print("  python main.py prepare")
+        print("  python main.py train")
+        return
+
+    translator = Translator(args.checkpoint, args.tokenizer, args.device)
+    params = translator.model.param_count()
+    print(f"Model loaded: {params / 1e6:.1f}M params on {translator.device}"
+          + (f" (step {translator.step:,})" if translator.step else ""))
+
+    if args.sentence:
+        print(translator.translate(args.sentence, args.beam, args.max_tokens))
+        return
+
+    print("\nEnglish -> Hindi. Type a sentence, or 'quit' to exit.\n")
+
+    while True:
+        try:
+            sentence = input("EN> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nBye!")
+            break
+
+        if sentence.lower() in ("quit", "exit", "q"):
+            break
+        if not sentence:
+            continue
+
+        hindi = translator.translate(sentence, args.beam, args.max_tokens)
+        print(f"HI> {hindi}\n")
+
+
+if __name__ == "__main__":
+    main()
