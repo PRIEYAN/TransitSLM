@@ -84,3 +84,22 @@ def collate_fn(batch, pad_id=0):
         return out
 
     return pad(srcs), pad(tgt_ins), pad(tgt_outs)
+
+
+def get_dataloader(
+    path: str,
+    tokenizer_path: str = None,
+    max_len: int = 64,
+    batch_size: int = 32,
+    shuffle: bool = True,
+    pad_id: int = 0,
+):
+    """Create a DataLoader over one split of the corpus."""
+    dataset = TranslationDataset(path, tokenizer_path, max_len)
+    return DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=shuffle,
+        collate_fn=lambda b: collate_fn(b, pad_id),
+        num_workers=0,
+    )
