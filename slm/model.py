@@ -103,3 +103,24 @@ class PositionalEncoding(nn.Module):
 
     def forward(self, x):
         return x + self.pe[:, : x.size(1)]
+
+
+def padding_mask(seq, pad_id=0):
+    """
+    Mark real tokens so attention ignores padding.
+
+    Returns [B, 1, 1, T], broadcast across heads and query positions.
+    """
+    return (seq != pad_id).unsqueeze(1).unsqueeze(2)
+
+
+def causal_mask(size, device=None):
+    """Lower-triangular [1, 1, T, T] mask hiding future positions."""
+    return torch.tril(
+        torch.ones(size, size, dtype=torch.bool, device=device)
+    ).unsqueeze(0).unsqueeze(0)
+
+
+def decoder_mask(tgt, pad_id=0):
+    """Combine padding and causal masking for decoder self-attention."""
+    return padding_mask(tgt, pad_id) & causal_mask(tgt.size(1), tgt.device)
