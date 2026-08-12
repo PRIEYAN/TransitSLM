@@ -207,3 +207,83 @@ class Decoder(nn.Module):
         for layer in self.layers:
             x = layer(x, memory, tgt_mask, src_mask)
         return self.norm(x)
+
+
+class Seq2SeqTransformer(nn.Module):
+    """
+    The full translation model.
+
+    A single embedding table is shared by the encoder, the decoder and the
+    output projection. The vocabulary already covers both languages, and
+    tying the three uses cuts roughly a third of the parameters -- which
+    matters a lot when training data is scarce.
+    """
+
+    def __init__(self, config: ModelConfig):
+        super().__init__()
+        self.config = config
+
+        self.embed = nn.Embedding(config.vocab_size, config.d_model)
+        self.pos = PositionalEncoding(config)
+        self.drop = nn.Dropout(config.dropout)
+
+        self.encoder = Encoder(config)
+        self.decoder = Decoder(config)
+
+        self.lm_head = nn.Linear(config.d_model, config.vocab_size, bias=False)
+        self.lm_head.weight = self.embed.weight       # weight tying
+
+        self.scale = math.sqrt(config.d_model)
+        self.apply(self._init_weights)
+
+    def _init_weights(self, m):
+        if isinstance(m, nn.Linear):
+            nn.init.normal_(m.weight, mean=0.0, std=0.02)
+            if m.bias is not None:
+                nn.init.zeros_(m.bias)
+        elif isinstance(m, nn.Embedding):
+            nn.init.normal_(m.weight, mean=0.0, std=0.02)
+
+    def embed_tokens(self, ids):
+        """Scaled token embeddings plus positional signal."""
+        return self.drop(self.pos(self.embed(ids) * self.scale))
+
+    def encode(self, src):
+        """Run the encoder. Returns (memory, src_mask)."""
+        src_mask = padding_mask(src, self.config.pad_id)
+        memory = self.encoder(self.embed_tokens(src), src_mask)
+        return memory, src_mask
+
+    def decode(self, tgt_in, memory, src_mask):
+        """Run the decoder and project to vocabulary logits."""
+        tgt_mask = decoder_mask(tgt_in, self.config.pad_id)
+        h = self.decoder(self.embed_tokens(tgt_in), memory, tgt_mask, src_mask)
+        return self.lm_head(h)
+
+    def forward(self, src, tgt_in):
+        """
+        Teacher-forced forward pass.
+
+        Args:
+            src: English token ids [B, S]
+            tgt_in: Hindi input ids, <bos>-prefixed [B, T]
+
+        Returns:
+            logits: [B, T, vocab_size]
+        """
+        memory, src_mask = self.encode(src)
+        return self.decode(tgt_in, memory, src_mask)
+
+    def param_count(self):
+        """Count total trainable parameters."""
+        return sum(p.numel() for p in self.parameters())
+
+    def param_summary(self):
+        """Human-readable parameter summary."""
+        total = self.param_count()
+        c = self.config
+        return (
+            f"Seq2Seq: {total:,} params ({total / 1e6:.1f}M) | "
+            f"{c.n_encoder_layers}+{c.n_decoder_layers}L / {c.d_model}D / "
+            f"{c.n_heads}H / {c.ffn_hidden}FFN / {c.vocab_size} vocab"
+        )
