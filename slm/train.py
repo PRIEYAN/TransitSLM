@@ -40,3 +40,15 @@ def compute_loss(logits, targets, pad_id=0, label_smoothing=0.1):
         ignore_index=pad_id,
         label_smoothing=label_smoothing,
     )
+
+
+def get_lr(step: int, config: TrainConfig) -> float:
+    """Linear warmup followed by cosine decay to min_lr."""
+    if step < config.warmup_steps:
+        return config.learning_rate * step / max(1, config.warmup_steps)
+
+    progress = (step - config.warmup_steps) / max(
+        1, config.max_steps - config.warmup_steps
+    )
+    coeff = 0.5 * (1.0 + math.cos(math.pi * progress))
+    return config.min_lr + (config.learning_rate - config.min_lr) * coeff
