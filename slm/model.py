@@ -330,3 +330,73 @@ class Seq2SeqTransformer(nn.Module):
                 break
 
         return ys
+
+    @torch.no_grad()
+    def beam_search(
+        self,
+        src,
+        beam_size=4,
+        max_new_tokens=64,
+        length_penalty=0.6,
+    ):
+        """
+        Translate one sentence by keeping the `beam_size` best prefixes.
+
+        Greedy decoding commits to a token it can never take back; a beam
+        carries several competing hypotheses and only picks a winner at the
+        end. Scores are divided by length^length_penalty so that longer
+        translations are not penalised purely for having more tokens.
+
+        Args:
+            src: source ids [1, S]
+
+        Returns:
+            ids: 1-D tensor for the best hypothesis, starting with <bos>
+        """
+        self.eval()
+        cfg = self.config
+        device = src.device
+
+        if src.size(0) != 1:
+            raise ValueError("beam_search expects a single sentence [1, S]")
+
+        memory, src_mask = self.encode(src)
+        memory = memory.expand(beam_size, -1, -1)
+        src_mask = src_mask.expand(beam_size, -1, -1, -1)
+
+        ys = torch.full(
+            (beam_size, 1), cfg.bos_id, dtype=torch.long, device=device
+        )
+
+        # Only the first beam is live at step 0, otherwise all beams would
+        # expand the identical <bos> prefix and return the same hypothesis.
+        scores = torch.full((beam_size,), float("-inf"), device=device)
+        scores[0] = 0.0
+
+        steps = min(max_new_tokens, cfg.max_seq_len - 1)
+
+        for _ in range(steps):
+            logits = self.decode(ys, memory, src_mask)[:, -1, :]
+            log_probs = F.log_softmax(logits, dim=-1)
+
+            # A finished beam may only be extended by <pad>, at no cost
+            ended = (ys == cfg.eos_id).any(dim=1)
+            if bool(ended.any()):
+                log_probs[ended] = float("-inf")
+                log_probs[ended, cfg.pad_id] = 0.0
+
+            candidates = (scores.unsqueeze(1) + log_probs).view(-1)
+            scores, flat = candidates.topk(beam_size)
+
+            beam_idx = torch.div(flat, cfg.vocab_size, rounding_mode="floor")
+            token_idx = (flat % cfg.vocab_size).unsqueeze(1)
+
+            ys = torch.cat([ys[beam_idx], token_idx], dim=1)
+
+            if bool((ys == cfg.eos_id).any(dim=1).all()):
+                break
+
+        lengths = (ys != cfg.pad_id).sum(dim=1).float()
+        best = (scores / lengths.pow(length_penalty)).argmax()
+
+        return ys[best]
